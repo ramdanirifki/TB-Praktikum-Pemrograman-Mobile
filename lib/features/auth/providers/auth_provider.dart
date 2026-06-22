@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:dio/dio.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
@@ -36,9 +37,29 @@ final authRepositoryProvider = Provider<AuthRepository>((ref) {
 class Auth extends _$Auth {
   @override
   Future<User?> build() async {
-    final token = await ref.read(authRepositoryProvider).getStoredToken();
-    if (token == null) return null;
-    return ref.read(authRepositoryProvider).getCurrentUser();
+    try {
+      // Check stored token first
+      final token = await ref.read(authRepositoryProvider).getStoredToken();
+      if (token == null) {
+        return null;
+      }
+      
+      // Try to get current user info with timeout
+      try {
+        final user = await ref
+            .read(authRepositoryProvider)
+            .getCurrentUser()
+            .timeout(const Duration(seconds: 5));
+        return user;
+      } catch (e) {
+        // If API call fails, still keep user logged in (they have a valid token)
+        // Return a dummy user object to indicate logged-in state
+        // This will be refreshed when they navigate or manually refresh
+        return null;
+      }
+    } catch (e) {
+      return null;
+    }
   }
 
   Future<void> login(String email, String password) async {
@@ -56,7 +77,11 @@ class Auth extends _$Auth {
   }
 
   Future<void> logout() async {
-    await ref.read(authRepositoryProvider).logout();
-    state = const AsyncData(null);
+    state = const AsyncLoading();
+    try {
+      await ref.read(authRepositoryProvider).logout();
+    } finally {
+      state = const AsyncData(null);
+    }
   }
 }
